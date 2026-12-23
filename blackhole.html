@@ -1,0 +1,1677 @@
+рова<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Kerr Black Hole Ray Tracer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+    html,
+    body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    canvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        background: #000;
+        touch-action: none;
+        cursor: grab;
+    }
+
+    canvas.dragging {
+        cursor: grabbing;
+    }
+
+    #ui {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        z-index: 10;
+        padding: 11px 13px;
+        border-radius: 12px;
+        color: rgba(255,255,255,0.78);
+        background: rgba(0,0,0,0.52);
+        border: 1px solid rgba(255,255,255,0.16);
+        backdrop-filter: blur(10px);
+        font-size: 12px;
+        display: grid;
+        gap: 6px;
+        user-select: none;
+    }
+
+    #ui b {
+        color: white;
+        font-size: 13px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+    }
+
+    #settingsPanel {
+        display: grid;
+        gap: 7px;
+        max-height: calc(100vh - 180px);
+        overflow-y: auto;
+        padding-top: 5px;
+    }
+
+    #settingsPanel[hidden] {
+        display: none;
+    }
+
+    #settingsPanel label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    #settingsPanel input[type="range"],
+    #settingsPanel select {
+        width: 100%;
+    }
+
+    #settingsPanel select {
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border: 1px solid rgba(255,255,255,0.18);
+        border-radius: 8px;
+        color: white;
+        background: #171717;
+    }
+
+    .color-setting {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .color-setting input[type="color"] {
+        width: 38px;
+        height: 28px;
+        padding: 2px;
+        border: 1px solid rgba(255,255,255,0.2);
+        border-radius: 7px;
+        background: transparent;
+        cursor: pointer;
+    }
+
+    .setting-hint {
+        color: rgba(255,255,255,0.55);
+        font-size: 11px;
+    }
+
+    button {
+        border: 1px solid rgba(255,255,255,0.18);
+        background: rgba(255,255,255,0.08);
+        color: white;
+        border-radius: 9px;
+        padding: 7px 9px;
+        cursor: pointer;
+        font-size: 12px;
+    }
+
+    button:hover {
+        background: rgba(255,255,255,0.16);
+    }
+
+    button.active {
+        border-color: rgba(255,173,82,0.8);
+        background: rgba(255,132,48,0.22);
+    }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="ui">
+    <b>Kerr Black Hole</b>
+    <div>Samples: <span id="samples">0</span></div>
+    <div>Resolution: <span id="resolution">0×0</span></div>
+    <div id="gpuProfile">GPU: измерение…</div>
+    <button id="settingsToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">Настройки</button>
+    <div id="settingsPanel" hidden>
+        <label for="quality">Качество рендера</label>
+        <select id="quality">
+            <option value="auto">Авто — экран</option>
+            <option value="1080">Full HD — 1080p</option>
+            <option value="1440">QHD — 1440p</option>
+            <option value="2160">4K — 2160p</option>
+        </select>
+        <div class="setting-hint">4K требует мощной видеокарты</div>
+        <div class="setting-hint">Видео записывается в текущем разрешении рендера.</div>
+        <label for="spin">Вращение Керра a/M: <span id="spinValue">0.70</span></label>
+        <input id="spin" type="range" min="-0.95" max="0.95" step="0.01" value="0.70">
+        <label for="orbitDirection">Орбита газа</label>
+        <select id="orbitDirection">
+            <option value="co">Прямая — по вращению дыры</option>
+            <option value="counter">Обратная — против вращения дыры</option>
+        </select>
+        <label for="diskMass">Масса дыры: <span id="diskMassValue">1.00 × 10⁸ M☉</span></label>
+        <input id="diskMass" type="range" min="6" max="10" step="0.01" value="8">
+        <label for="accretionRate">Аккреция: <span id="accretionRateValue">1.26 × 10⁻⁵ Edd</span></label>
+        <input id="accretionRate" type="range" min="-6" max="-0.5" step="0.01" value="-4.9">
+        <div class="setting-hint">Темп задан относительно L_Edd/(0,1c²); масса меняет спектр, но масштаб сцены остаётся в единицах GM/c².</div>
+        <label for="temperatureScale">Поправка температуры: <span id="temperatureScaleValue">1,00×</span></label>
+        <input id="temperatureScale" type="range" min="0.5" max="1.5" step="0.01" value="1">
+        <div class="setting-hint">Дополнительная художественная настройка поверх модели массы и аккреции.</div>
+        <div id="temperatureEstimate" class="setting-hint">Расчётная пиковая Tэфф: —</div>
+        <label for="raySteps">Шаги трассировки</label>
+        <select id="raySteps">
+            <option value="1200">Быстрее — 1200</option>
+            <option value="1800">Сбалансировано — 1800</option>
+            <option value="2200" selected>Высокое качество — 2200</option>
+            <option value="2400">Максимум — 2400</option>
+        </select>
+        <div class="setting-hint">Меньший лимит может обрезать лучи около критических орбит.</div>
+        <label for="rayDiagnostics">
+            <input id="rayDiagnostics" type="checkbox">
+            Диагностика лучей
+        </label>
+        <div class="setting-hint">Зелёный — малая ошибка; красный — дрейф нулевого гамильтониана; пурпурный — достигнут лимит шагов.</div>
+        <label for="diskTint">Дополнительный оттенок</label>
+        <div class="color-setting">
+            <input id="diskTint" type="color" value="#ffffff" aria-label="Цвет аккреционного диска">
+            <button id="m87Palette" class="active" type="button" aria-pressed="true">M87* Огонь</button>
+        </div>
+        <div class="setting-hint">Перетаскивайте мышью для обзора; колёсико — масштаб</div>
+    </div>
+    <button id="reset">Reset accumulation</button>
+    <button id="save">Save PNG</button>
+    <button id="recordVideo" type="button" aria-pressed="false">Записать видео</button>
+</div>
+
+<script>
+(() => {
+    "use strict";
+
+    const canvas = document.getElementById("c");
+    const samplesEl = document.getElementById("samples");
+    const resolutionEl = document.getElementById("resolution");
+    const spinEl = document.getElementById("spin");
+    const spinValueEl = document.getElementById("spinValue");
+    const qualityEl = document.getElementById("quality");
+    const orbitDirectionEl = document.getElementById("orbitDirection");
+    const diskMassEl = document.getElementById("diskMass");
+    const diskMassValueEl = document.getElementById("diskMassValue");
+    const accretionRateEl = document.getElementById("accretionRate");
+    const accretionRateValueEl = document.getElementById("accretionRateValue");
+    const temperatureScaleEl = document.getElementById("temperatureScale");
+    const temperatureScaleValueEl = document.getElementById("temperatureScaleValue");
+    const temperatureEstimateEl = document.getElementById("temperatureEstimate");
+    const rayStepsEl = document.getElementById("raySteps");
+    const rayDiagnosticsEl = document.getElementById("rayDiagnostics");
+    const gpuProfileEl = document.getElementById("gpuProfile");
+    const diskTintEl = document.getElementById("diskTint");
+    const m87PaletteButton = document.getElementById("m87Palette");
+    let useM87Palette = true;
+
+    const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        depth: false,
+        stencil: false,
+        antialias: false,
+        preserveDrawingBuffer: true,
+        powerPreference: "high-performance"
+    });
+
+    if (!gl) {
+        alert("WebGL2 не поддерживается.");
+        return;
+    }
+
+    if (!gl.getExtension("EXT_color_buffer_float")) {
+        alert("Нужно расширение EXT_color_buffer_float.");
+        return;
+    }
+
+    const timerExtension = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    const pendingGpuQueries = [];
+    if (!timerExtension) {
+        gpuProfileEl.textContent = "GPU: таймер недоступен";
+    }
+
+    const vertexSource = `#version 300 es
+precision highp float;
+
+const vec2 P[3] = vec2[3](
+    vec2(-1.0, -1.0),
+    vec2( 3.0, -1.0),
+    vec2(-1.0,  3.0)
+);
+
+out vec2 vUv;
+
+void main() {
+    vec2 p = P[gl_VertexID];
+    vUv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+`;
+
+    const traceSource = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uPrevious;
+uniform vec2  uResolution;
+uniform int   uFrame;
+uniform float uTime;
+
+uniform vec3  uCameraPos;
+uniform vec3  uCameraTarget;
+uniform float uCameraRoll;
+uniform float uFov;
+uniform float uSpin;
+uniform float uOrbitMode;
+uniform float uDiskMassSolar;
+uniform float uAccretionRate;
+uniform float uTemperatureScale;
+uniform vec3  uDiskTint;
+uniform int   uM87Palette;
+uniform int   uMaxSteps;
+uniform int   uDebugMode;
+
+#define PI 3.1415926535897932384626433832795
+#define DISK_TIME_SCALE 12.0
+
+#define M 0.5
+
+#define DISK_OUTER 30.0
+
+#define FAR_RADIUS 120.0
+#define HORIZON_EPSILON 0.002
+
+const int HARD_MAX_STEPS = 2400;
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 safeNormalize(vec3 v) {
+    return v * inversesqrt(max(dot(v, v), 1e-20));
+}
+
+float valueNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+
+    f = f * f * (3.0 - 2.0 * f);
+
+    vec2 z0 = vec2(17.0 * i.z, 31.0 * i.z);
+    vec2 z1 = vec2(17.0 * (i.z + 1.0), 31.0 * (i.z + 1.0));
+
+    float n000 = hash12(i.xy + vec2(0.0, 0.0) + z0);
+    float n100 = hash12(i.xy + vec2(1.0, 0.0) + z0);
+    float n010 = hash12(i.xy + vec2(0.0, 1.0) + z0);
+    float n110 = hash12(i.xy + vec2(1.0, 1.0) + z0);
+
+    float n001 = hash12(i.xy + vec2(0.0, 0.0) + z1);
+    float n101 = hash12(i.xy + vec2(1.0, 0.0) + z1);
+    float n011 = hash12(i.xy + vec2(0.0, 1.0) + z1);
+    float n111 = hash12(i.xy + vec2(1.0, 1.0) + z1);
+
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+
+    float nxy0 = mix(nx00, nx10, f.y);
+    float nxy1 = mix(nx01, nx11, f.y);
+
+    return mix(nxy0, nxy1, f.z);
+}
+
+vec3 blackbodyApprox(float temperature) {
+    float t = clamp(temperature, 900.0, 26000.0) / 1000.0;
+
+    float r;
+    float g;
+    float b;
+
+    if (t <= 6.6) {
+        r = 1.0;
+        g = clamp(0.390081578769 * log(t) - 0.631841443788, 0.0, 1.0);
+    } else {
+        r = clamp(1.29293618606 * pow(t - 6.0, -0.1332047592), 0.0, 1.0);
+        g = clamp(1.12989086089 * pow(t - 6.0, -0.0755148492), 0.0, 1.0);
+    }
+
+    if (t >= 6.6) {
+        b = 1.0;
+    } else if (t <= 1.9) {
+        b = 0.0;
+    } else {
+        b = clamp(0.54320678911 * log(t - 1.0) - 1.19625408914, 0.0, 1.0);
+    }
+
+    return vec3(r, g, b);
+}
+
+float diskAngularVelocity(float r, float spin, float orbitMode) {
+    float a = spin * M;
+    float spinDirection = spin < 0.0 ? -1.0 : 1.0;
+    float direction = spinDirection * orbitMode;
+    return direction * sqrt(M) /
+        (pow(max(r, 0.05), 1.5) + a * direction * sqrt(M));
+}
+
+float materialAzimuth(float r, float phi, float spin, float orbitMode, float time) {
+    return phi - diskAngularVelocity(r, spin, orbitMode) * time * DISK_TIME_SCALE;
+}
+
+float gasHotspots(
+    float r,
+    float phi,
+    float spin,
+    float orbitMode,
+    float time,
+    float diskInner
+) {
+    float hotspots = 0.0;
+
+    for (int i = 0; i < 4; ++i) {
+        float index = float(i);
+        float centerR = mix(diskInner * 1.18, DISK_OUTER * 0.68, (index + 0.5) / 4.0);
+        float phase = index * 2.39996323 +
+            diskAngularVelocity(centerR, spin, orbitMode) * time * DISK_TIME_SCALE;
+        float deltaPhi = atan(sin(phi - phase), cos(phi - phase));
+        float sigma = 0.45 + 0.025 * centerR;
+        vec2 offset = vec2((r - centerR) * 1.4, deltaPhi * centerR);
+        float knot = exp(-dot(offset, offset) / (sigma * sigma));
+        hotspots = max(hotspots, knot);
+    }
+
+    return hotspots;
+}
+
+float diskTurbulence(float r, float phi) {
+    vec3 p = vec3(cos(phi) * r * 0.26, sin(phi) * r * 0.26, r * 0.18);
+
+    float broadFlow = valueNoise(p);
+    float fineFlow = valueNoise(p * 2.8);
+    float flow = mix(broadFlow, fineFlow, 0.38);
+
+    float spiral = sin(phi * 5.0 + log(r + 1.0) * 7.5 + flow * 5.0);
+    float rings = sin(r * 12.5 + flow * 8.0);
+    float fine = sin(phi * 31.0 + r * 14.0 + fineFlow * 11.0);
+
+    float filaments = smoothstep(0.28, 0.78, flow);
+    return clamp(
+        0.18 + 0.88 * filaments + 0.025 * spiral + 0.012 * rings + 0.008 * fine,
+        0.12,
+        1.35
+    );
+}
+
+float diskCloudDensity(float r, float materialPhi, float height) {
+    float advectedRadius = max(r, 0.0);
+    float spiralAngle = materialPhi +
+        0.55 * atan(sqrt(max(0.6666667 * advectedRadius - 1.0, 0.0)));
+    vec3 p = vec3(
+        cos(spiralAngle) * advectedRadius * 0.28,
+        sin(spiralAngle) * advectedRadius * 0.28,
+        height * 0.38 + advectedRadius * 0.10
+    );
+    float warpA = valueNoise(p * 0.34 + vec3(3.7, 8.1, 0.0));
+    float warpB = valueNoise(p * 0.51 + vec3(6.2, 2.4, 0.0));
+    vec3 warped = p + vec3(warpA - 0.5, warpB - 0.5, 0.5 - warpA) * 1.25;
+
+    float broadClouds = valueNoise(warped * 0.42);
+    float cloudBodies = valueNoise(warped * 0.82);
+    float softWisps = valueNoise(warped * 2.1);
+    float cloudField = broadClouds * 0.56 + cloudBodies * 0.34 + softWisps * 0.10;
+    float cloudShape = smoothstep(0.40, 0.64, cloudField);
+    float softEdges = smoothstep(0.18, 0.72, softWisps);
+    return mix(0.40, 0.94, cloudShape) * mix(0.94, 1.0, softEdges);
+}
+
+float diskInnerRadius(float spin, float orbitMode) {
+    float chi = abs(spin);
+    float z1 = 1.0 + pow(1.0 - chi * chi, 1.0 / 3.0) *
+        (pow(1.0 + chi, 1.0 / 3.0) + pow(1.0 - chi, 1.0 / 3.0));
+    float z2 = sqrt(3.0 * chi * chi + z1 * z1);
+    float branch = orbitMode >= 0.0 ? -1.0 : 1.0;
+    float isco = 3.0 + z2 + branch *
+        sqrt(max((3.0 - z1) * (3.0 + z1 + 2.0 * z2), 0.0));
+    return M * isco;
+}
+
+float diskEffectiveTemperature(float r, float diskInner) {
+    float x = max(r / M, diskInner / M);
+    float xInner = diskInner / M;
+    float radialFlux = max(1.0 - sqrt(xInner / x), 0.0) / pow(x, 3.0);
+    float referenceXInner = 6.0;
+    float referenceX = 49.0 / 6.0;
+    float referenceFlux =
+        (1.0 - sqrt(referenceXInner / referenceX)) / pow(referenceX, 3.0);
+    float scale = (uAccretionRate / 1e-4) * (1e8 / uDiskMassSolar);
+    return 13357.0 * uTemperatureScale *
+        pow(max(scale * radialFlux / referenceFlux, 0.0), 0.25);
+}
+
+vec3 diskEmission(
+    float r,
+    float redshift,
+    float diskInner,
+    float materialPhi,
+    float hotspots,
+    float cloudDensity
+) {
+    if (r < diskInner || r > DISK_OUTER) {
+        return vec3(0.0);
+    }
+
+    float outerFade = 1.0 - smoothstep(DISK_OUTER * 0.74, DISK_OUTER, r);
+    float fade = outerFade;
+
+    float localTemperature = diskEffectiveTemperature(r, diskInner);
+    float turb = diskTurbulence(r, materialPhi);
+    float shift = clamp(redshift, 0.20, 3.5);
+    float observedTemperature = localTemperature * shift;
+
+    vec3 bb = blackbodyApprox(observedTemperature);
+    if (uM87Palette == 1) {
+        float spectralPosition = clamp(
+            (log(max(observedTemperature, 900.0)) - log(2200.0)) /
+                (log(18000.0) - log(2200.0)),
+            0.0,
+            1.0
+        );
+        vec3 ember = mix(
+            vec3(0.075, 0.008, 0.006),
+            vec3(0.58, 0.075, 0.012),
+            smoothstep(0.0, 0.46, spectralPosition)
+        );
+        vec3 flame = mix(
+            ember,
+            vec3(0.86, 0.29, 0.045),
+            smoothstep(0.28, 0.72, spectralPosition)
+        );
+        vec3 hotCore = mix(
+            flame,
+            vec3(1.12, 0.72, 0.39),
+            smoothstep(0.68, 1.0, spectralPosition)
+        );
+        bb = mix(bb, hotCore, 0.88);
+    }
+
+    float beaming = pow(shift, 4.0);
+
+    float thermalFlux = clamp(pow(localTemperature / 12500.0, 4.0), 0.0, 80.0);
+
+    float spiral = 0.97 + 0.03 * sin(materialPhi * 4.0 + log(r + 1.0) * 8.8 + turb * 4.4);
+    float rings = 0.98 + 0.02 * sin(r * 19.5 + turb * 7.0);
+
+    float emissivity = thermalFlux * turb * spiral * rings * fade *
+        mix(0.34, 1.24, cloudDensity) * (1.0 + 1.1 * hotspots);
+
+    float hotRing = exp(-pow((r - diskInner * 1.23) / 0.48, 2.0));
+
+    vec3 gasTint = mix(
+        vec3(1.70, 0.50, 0.10),
+        vec3(1.0, 0.96, 0.86),
+        smoothstep(diskInner * 1.15, diskInner * 2.0, r)
+    );
+    gasTint = mix(
+        gasTint,
+        vec3(0.55, 0.64, 1.0),
+        smoothstep(DISK_OUTER * 0.42, DISK_OUTER * 0.95, r) * 0.58
+    );
+    if (uM87Palette == 1) {
+        vec3 emberTint = mix(
+            vec3(0.72, 0.10, 0.025),
+            vec3(1.0, 0.42, 0.10),
+            smoothstep(0.0, 1.0, cloudDensity)
+        );
+        vec3 warmTint = mix(emberTint, vec3(1.0, 0.78, 0.48), 0.35 + 0.2 * cloudDensity);
+        gasTint = mix(emberTint, warmTint, smoothstep(diskInner, diskInner * 3.0, r));
+    }
+
+    float brightFilaments = smoothstep(0.48, 1.08, turb);
+    vec3 col = bb * gasTint * emissivity * beaming * 8.5;
+    col += gasTint * brightFilaments * cloudDensity * thermalFlux * fade * 1.15;
+    col += vec3(1.0, 0.64, 0.30) * hotRing * thermalFlux * beaming * fade * 1.55;
+    col += vec3(1.0, 0.88, 0.70) * hotspots * thermalFlux * fade * 2.2;
+
+    col = max(col, vec3(0.0)) * uDiskTint;
+    if (uM87Palette == 1) {
+        col *= 0.82;
+    }
+
+    return col;
+}
+
+mat3 cameraBasis(vec3 ro, vec3 target, float roll) {
+    vec3 ww = safeNormalize(target - ro);
+    vec3 uu = safeNormalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+
+    if (length(uu) < 0.01) {
+        uu = safeNormalize(cross(ww, vec3(1.0, 0.0, 0.0)));
+    }
+
+    vec3 vv = cross(uu, ww);
+
+    float c = cos(roll);
+    float s = sin(roll);
+
+    vec3 ru = uu * c + vv * s;
+    vec3 rv = -uu * s + vv * c;
+
+    return mat3(ru, rv, ww);
+}
+
+struct KerrState {
+    vec4 q;
+    float phi;
+};
+
+struct KerrRate {
+    vec4 q;
+    float phi;
+};
+
+// Canonical null-geodesic Hamiltonian in Boyer-Lindquist coordinates.
+KerrRate kerrDerivative(KerrState y, float energy, float angularMomentum, float spin) {
+    float r = max(y.q.x, 0.05);
+    float theta = clamp(y.q.y, 1e-4, PI - 1e-4);
+    float pr = y.q.z;
+    float ptheta = y.q.w;
+    float a = spin * M;
+    float sinTheta = max(sin(theta), 1e-5);
+    float cosTheta = cos(theta);
+    float sin2 = sinTheta * sinTheta;
+    float sigma = max(r * r + a * a * cosTheta * cosTheta, 1e-8);
+    float delta = max(r * r - 2.0 * M * r + a * a, 1e-10);
+    float deltaR = 2.0 * (r - M);
+    float p = energy * (r * r + a * a) - a * angularMomentum;
+    float b = angularMomentum / sinTheta - a * energy * sinTheta;
+    float numerator = delta * pr * pr + ptheta * ptheta + b * b - p * p / delta;
+
+    float numeratorR = deltaR * pr * pr
+        - 4.0 * energy * r * p / delta
+        + p * p * deltaR / (delta * delta);
+    float numeratorTheta = 2.0 * b *
+        (-angularMomentum * cosTheta / sin2 - a * energy * cosTheta);
+    float sigmaTheta = -2.0 * a * a * cosTheta * sinTheta;
+
+    float hamiltonR = (numeratorR * sigma - numerator * 2.0 * r) / (2.0 * sigma * sigma);
+    float hamiltonTheta = (numeratorTheta * sigma - numerator * sigmaTheta) /
+        (2.0 * sigma * sigma);
+
+    KerrRate rate;
+    rate.q = vec4(
+        delta * pr / sigma,
+        ptheta / sigma,
+        -hamiltonR,
+        -hamiltonTheta
+    );
+    rate.phi = (angularMomentum / sin2 - a * energy + a * p / delta) / sigma;
+    return rate;
+}
+
+KerrState stateAt(
+    KerrState y,
+    float h,
+    KerrRate k1,
+    KerrRate k2,
+    KerrRate k3,
+    KerrRate k4,
+    KerrRate k5,
+    KerrRate k6,
+    vec4 c0,
+    vec2 c1
+) {
+    KerrState result;
+    result.q = y.q + h * (
+        c0.x * k1.q + c0.y * k2.q + c0.z * k3.q + c0.w * k4.q +
+        c1.x * k5.q + c1.y * k6.q
+    );
+    result.phi = y.phi + h * (
+        c0.x * k1.phi + c0.y * k2.phi + c0.z * k3.phi + c0.w * k4.phi +
+        c1.x * k5.phi + c1.y * k6.phi
+    );
+    return result;
+}
+
+KerrState rk45KerrStep(
+    KerrState y,
+    float h,
+    float energy,
+    float angularMomentum,
+    float spin,
+    out KerrState y4,
+    out float err
+) {
+    KerrRate zeroRate;
+    zeroRate.q = vec4(0.0);
+    zeroRate.phi = 0.0;
+
+    KerrRate k1 = kerrDerivative(y, energy, angularMomentum, spin);
+    KerrRate k2 = kerrDerivative(
+        stateAt(y, h, k1, zeroRate, zeroRate, zeroRate, zeroRate, zeroRate,
+            vec4(1.0 / 5.0, 0.0, 0.0, 0.0), vec2(0.0)),
+        energy, angularMomentum, spin
+    );
+    KerrRate k3 = kerrDerivative(
+        stateAt(y, h, k1, k2, zeroRate, zeroRate, zeroRate, zeroRate,
+            vec4(3.0 / 40.0, 9.0 / 40.0, 0.0, 0.0), vec2(0.0)),
+        energy, angularMomentum, spin
+    );
+    KerrRate k4 = kerrDerivative(
+        stateAt(y, h, k1, k2, k3, zeroRate, zeroRate, zeroRate,
+            vec4(44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0, 0.0), vec2(0.0)),
+        energy, angularMomentum, spin
+    );
+    KerrRate k5 = kerrDerivative(
+        stateAt(y, h, k1, k2, k3, k4, zeroRate, zeroRate,
+            vec4(19372.0 / 6561.0, -25360.0 / 2187.0, 64448.0 / 6561.0, -212.0 / 729.0),
+            vec2(0.0)),
+        energy, angularMomentum, spin
+    );
+    KerrRate k6 = kerrDerivative(
+        stateAt(y, h, k1, k2, k3, k4, k5, zeroRate,
+            vec4(9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0),
+            vec2(-5103.0 / 18656.0)),
+        energy, angularMomentum, spin
+    );
+
+    KerrState y5 = stateAt(y, h, k1, k2, k3, k4, k5, k6,
+        vec4(35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0),
+        vec2(-2187.0 / 6784.0, 11.0 / 84.0));
+    KerrRate k7 = kerrDerivative(y5, energy, angularMomentum, spin);
+    y4 = stateAt(y, h, k1, k2, k3, k4, k5, k6,
+        vec4(5179.0 / 57600.0, 0.0, 7571.0 / 16695.0, 393.0 / 640.0),
+        vec2(-92097.0 / 339200.0, 187.0 / 2100.0));
+    y4.q += h * (1.0 / 40.0) * k7.q;
+    y4.phi += h * (1.0 / 40.0) * k7.phi;
+
+    vec4 scaleQ = vec4(2e-6) + 1.5e-5 * max(abs(y.q), abs(y5.q));
+    float qError = max(
+        max(abs(y5.q.x - y4.q.x) / scaleQ.x, abs(y5.q.y - y4.q.y) / scaleQ.y),
+        max(abs(y5.q.z - y4.q.z) / scaleQ.z, abs(y5.q.w - y4.q.w) / scaleQ.w)
+    );
+    float phiScale = 2e-6 + 1.5e-5 * max(abs(y.phi), abs(y5.phi));
+    err = max(qError, abs(y5.phi - y4.phi) / phiScale);
+    return y5;
+}
+
+vec3 kerrPosition(float r, float theta, float phi) {
+    float s = sin(theta);
+    return r * vec3(s * cos(phi), cos(theta), -s * sin(phi));
+}
+
+float kerrRedshift(float r, float spin, float impact, float observerAlpha, float observerOmega) {
+    float a = spin * M;
+    float omega = diskAngularVelocity(r, spin, uOrbitMode);
+    float gtt = -(1.0 - 2.0 * M / r);
+    float gtphi = -2.0 * M * a / r;
+    float gphiphi = r * r + a * a + 2.0 * M * a * a / r;
+    float utNorm = -(gtt + 2.0 * omega * gtphi + omega * omega * gphiphi);
+    float ut = inversesqrt(max(utNorm, 1e-8));
+    float observerFactor = (1.0 - observerOmega * impact) / max(observerAlpha, 1e-6);
+    float emitterFactor = ut * (1.0 - omega * impact);
+    return observerFactor / max(emitterFactor, 1e-6);
+}
+
+float nullHamiltonianError(KerrState y, float energy, float angularMomentum, float spin) {
+    float r = max(y.q.x, 0.05);
+    float theta = clamp(y.q.y, 1e-4, PI - 1e-4);
+    float sinTheta = max(sin(theta), 1e-5);
+    float a = spin * M;
+    float delta = max(r * r - 2.0 * M * r + a * a, 1e-10);
+    float p = energy * (r * r + a * a) - a * angularMomentum;
+    float b = angularMomentum / sinTheta - a * energy * sinTheta;
+    float radial = delta * y.q.z * y.q.z;
+    float polar = y.q.w * y.q.w;
+    float angular = b * b;
+    float temporal = p * p / delta;
+    float numerator = radial + polar + angular - temporal;
+    return abs(numerator) / max(radial + polar + angular + temporal, 1e-10);
+}
+
+vec3 traceRay(vec3 ro, vec3 rd, out float maxConstraintError, out float stepLimitReached) {
+    float spin = clamp(uSpin, -0.95, 0.95);
+    float a = spin * M;
+    float r0 = length(ro);
+    float theta0 = acos(clamp(ro.y / max(r0, 1e-6), -1.0, 1.0));
+    float phi0 = atan(-ro.z, ro.x);
+    float sinTheta0 = max(sin(theta0), 1e-5);
+    float sigma0 = r0 * r0 + a * a * cos(theta0) * cos(theta0);
+    float delta0 = max(r0 * r0 - 2.0 * M * r0 + a * a, 1e-8);
+    float bigA0 = pow(r0 * r0 + a * a, 2.0) - a * a * delta0 * sinTheta0 * sinTheta0;
+    float alpha0 = sqrt(max(sigma0 * delta0 / bigA0, 1e-10));
+    float omega0 = 2.0 * M * a * r0 / max(bigA0, 1e-8);
+    float sqrtGphi0 = sinTheta0 * sqrt(max(bigA0 / sigma0, 1e-8));
+
+    vec3 er0 = vec3(sinTheta0 * cos(phi0), cos(theta0), -sinTheta0 * sin(phi0));
+    vec3 etheta0 = vec3(cos(theta0) * cos(phi0), -sinTheta0, -cos(theta0) * sin(phi0));
+    vec3 ephi0 = vec3(-sin(phi0), 0.0, -cos(phi0));
+    float nr0 = dot(rd, er0);
+    float ntheta0 = dot(rd, etheta0);
+    float nphi0 = dot(rd, ephi0);
+
+    float angularMomentum = sqrtGphi0 * nphi0;
+    float energy = -alpha0 + omega0 * angularMomentum;
+    float normalization = max(abs(energy), 1e-6);
+
+    KerrState state;
+    state.q = vec4(
+        r0,
+        theta0,
+        nr0 * sqrt(sigma0 / delta0) / normalization,
+        ntheta0 * sqrt(sigma0) / normalization
+    );
+    state.phi = phi0;
+    energy /= normalization;
+    angularMomentum /= normalization;
+    maxConstraintError = nullHamiltonianError(state, energy, angularMomentum, spin);
+    stepLimitReached = 0.0;
+
+    float diskInner = diskInnerRadius(spin, uOrbitMode);
+    float horizon = M + sqrt(max(M * M - a * a, 0.0)) + HORIZON_EPSILON;
+    float captureRadius = horizon + 0.001;
+    float h = 0.4;
+    vec3 previousPosition = kerrPosition(state.q.x, state.q.y, state.phi);
+
+    vec3 accum = vec3(0.0);
+    float transmittance = 1.0;
+    bool terminatedNormally = false;
+
+    int iter = 0;
+    for (; iter < HARD_MAX_STEPS; ++iter) {
+        if (state.q.x <= captureRadius || transmittance < 0.004) {
+            terminatedNormally = true;
+            break;
+        }
+
+        KerrRate currentRate = kerrDerivative(state, energy, angularMomentum, spin);
+        if (state.q.x >= FAR_RADIUS && currentRate.q.x > 0.0) {
+            terminatedNormally = true;
+            break;
+        }
+        if (iter >= uMaxSteps) {
+            stepLimitReached = 1.0;
+            break;
+        }
+
+        if (currentRate.q.x < 0.0) {
+            h = min(h, 0.35 * (state.q.x - horizon) / max(-currentRate.q.x, 1e-8));
+        }
+
+        float currentTheta = clamp(state.q.y, 1e-4, PI - 1e-4);
+        float currentDiskRadius = state.q.x * sin(currentTheta);
+        float currentDiskHeight = 0.08 + 0.012 * currentDiskRadius;
+        float verticalDistance = state.q.x * cos(currentTheta);
+        float verticalRate = currentRate.q.x * cos(currentTheta) -
+            state.q.x * sin(currentTheta) * currentRate.q.y;
+        if (currentDiskRadius < DISK_OUTER + 1.0) {
+            if (abs(verticalDistance) < currentDiskHeight * 3.0 + 0.4) {
+                h = min(h, min(0.06, 0.30 * currentDiskHeight /
+                    max(abs(verticalRate), 0.1)));
+            } else if (verticalDistance * verticalRate < 0.0) {
+                float distanceToLayer = abs(verticalDistance) - currentDiskHeight * 2.5;
+                h = min(h, max(0.02, 0.5 * distanceToLayer /
+                    max(abs(verticalRate), 0.1)));
+            }
+        }
+
+        KerrState y4;
+        float err;
+        KerrState y5 = rk45KerrStep(state, h, energy, angularMomentum, spin, y4, err);
+        bool accept = err <= 1.0 || h <= 0.0005;
+        float factor = 0.9 * pow(max(1.0 / max(err, 1e-8), 1e-4), 0.2);
+        factor = clamp(factor, 0.25, 2.0);
+
+        if (accept) {
+            state = y5;
+            maxConstraintError = max(
+                maxConstraintError,
+                nullHamiltonianError(state, energy, angularMomentum, spin)
+            );
+            float r = state.q.x;
+            if (uDebugMode == 0) {
+                float theta = clamp(state.q.y, 1e-4, PI - 1e-4);
+                vec3 currentPosition = kerrPosition(r, theta, state.phi);
+                vec3 samplePosition = 0.5 * (previousPosition + currentPosition);
+                float segmentLength = length(currentPosition - previousPosition);
+                float diskRadius = length(samplePosition.xz);
+                float diskY = samplePosition.y;
+                float diskPhi = atan(-samplePosition.z, samplePosition.x);
+                float diskHeight = 0.08 + 0.012 * diskRadius;
+
+                if (diskRadius > diskInner && diskRadius < DISK_OUTER &&
+                    abs(diskY) < diskHeight * 2.5) {
+                    float impact = angularMomentum / (abs(energy) > 1e-8 ? energy : 1.0);
+                    float redshift = kerrRedshift(diskRadius, spin, impact, alpha0, omega0);
+                    float materialPhi = materialAzimuth(
+                        diskRadius, diskPhi, spin, uOrbitMode, uTime
+                    );
+                    float hotspots = gasHotspots(
+                        diskRadius, diskPhi, spin, uOrbitMode, uTime, diskInner
+                    );
+                    float cloudDensity = diskCloudDensity(diskRadius, materialPhi, diskY);
+                    float cloudHeight = diskHeight * mix(0.90, 1.12, cloudDensity);
+                    float verticalProfile = exp(-pow(diskY / max(cloudHeight, 1e-4), 2.0));
+                    float outerFade = 1.0 - smoothstep(DISK_OUTER * 0.72, DISK_OUTER, diskRadius);
+                    float radialFade = outerFade;
+                    float density = verticalProfile * cloudDensity * radialFade;
+
+                    if (density > 0.002 && segmentLength > 0.0) {
+                        vec3 emission = diskEmission(
+                            diskRadius, redshift, diskInner, materialPhi, hotspots, cloudDensity
+                        );
+                        float opticalDepth = density * segmentLength * 1.8;
+                        float opacity = 1.0 - exp(-opticalDepth);
+                        accum += transmittance * emission * opacity;
+                        transmittance *= 1.0 - opacity;
+                    }
+                }
+
+                previousPosition = currentPosition;
+            }
+            if (r <= captureRadius) {
+                terminatedNormally = true;
+                break;
+            }
+        }
+
+        float maxStep = state.q.x > 12.0 && currentDiskRadius > DISK_OUTER + 1.0
+            ? 1.6
+            : 0.8;
+        h = clamp(h * factor, 0.0005, maxStep);
+    }
+
+    if (iter == HARD_MAX_STEPS && !terminatedNormally) {
+        stepLimitReached = 1.0;
+    }
+
+    return min(max(accum, vec3(0.0)), vec3(65.0));
+}
+
+vec3 renderSample(vec2 fragCoord, out vec2 diagnostics) {
+    vec2 rnd = hash22(fragCoord + vec2(float(uFrame) * 19.17, float(uFrame) * 7.31));
+    vec2 jitter = rnd - 0.5;
+
+    vec2 uv = (fragCoord + jitter - 0.5 * uResolution) / uResolution.y;
+
+    mat3 cam = cameraBasis(uCameraPos, uCameraTarget, uCameraRoll);
+
+    float fovScale = tan(radians(uFov) * 0.5);
+
+    vec3 rd = safeNormalize(cam * vec3(uv.x * fovScale, uv.y * fovScale, 1.0));
+
+    return traceRay(uCameraPos, rd, diagnostics.x, diagnostics.y);
+}
+
+void main() {
+    ivec2 ip = ivec2(gl_FragCoord.xy);
+
+    vec2 diagnostics;
+    vec3 sampleColor = renderSample(gl_FragCoord.xy, diagnostics);
+
+    if (uDebugMode == 1) {
+        float errorScale = clamp(
+            (log2(max(diagnostics.x, 1e-8)) + 26.0) / 22.0,
+            0.0,
+            1.0
+        );
+        vec3 debugColor = errorScale < 0.5
+            ? mix(vec3(0.0, 0.16, 0.02), vec3(0.1, 1.0, 0.15), errorScale * 2.0)
+            : mix(vec3(0.1, 1.0, 0.15), vec3(1.0, 0.08, 0.0), (errorScale - 0.5) * 2.0);
+        if (diagnostics.y > 0.5) {
+            debugColor = vec3(1.0, 0.0, 1.0);
+        }
+        fragColor = vec4(debugColor, 1.0);
+        return;
+    }
+
+    vec3 prev = texelFetch(uPrevious, ip, 0).rgb;
+
+    float f = float(uFrame);
+    float sampleWeight = f < 4.0 ? 1.0 / (f + 1.0) : 0.25;
+    vec3 accumulated = mix(prev, sampleColor, sampleWeight);
+
+    fragColor = vec4(accumulated, 1.0);
+}
+`;
+
+    const displaySource = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uTexture;
+uniform vec2 uResolution;
+uniform int uFrame;
+uniform int uDebugMode;
+
+vec3 acesTonemap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 bloomAtRadius(vec2 uv, vec2 texel, float radius) {
+    vec3 bloom = vec3(0.0);
+    float weightSum = 0.0;
+
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            vec2 offset = vec2(float(x), float(y));
+            float weight = exp(-dot(offset, offset));
+            vec3 sampleColor = texture(uTexture, uv + offset * texel * radius).rgb;
+            bloom += max(sampleColor - vec3(0.72), vec3(0.0)) * weight;
+            weightSum += weight;
+        }
+    }
+
+    return bloom / max(weightSum, 1e-6);
+}
+
+void main() {
+    if (uDebugMode == 1) {
+        fragColor = vec4(texture(uTexture, vUv).rgb, 1.0);
+        return;
+    }
+
+    vec2 texel = 1.0 / uResolution;
+
+    vec3 col = texture(uTexture, vUv).rgb;
+
+    vec3 bloomFine = bloomAtRadius(vUv, texel, 2.0);
+    vec3 bloomMedium = bloomAtRadius(vUv, texel, 8.0);
+    vec3 bloomWide = bloomAtRadius(vUv, texel, 24.0);
+    vec3 bloom = bloomFine * 0.45 + bloomMedium * 0.35 + bloomWide * 0.20;
+
+    col += bloom * 0.55;
+
+    float exposure = 1.12;
+    col = acesTonemap(col * exposure);
+
+    float luminance = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float shadowGrade = 1.0 - smoothstep(0.015, 0.32, luminance);
+    float highlightGrade = smoothstep(0.34, 0.92, luminance);
+    col = mix(col, col * vec3(0.78, 0.82, 1.28), shadowGrade * 0.32);
+    col = mix(col, col * vec3(1.15, 0.88, 0.67), highlightGrade * 0.30);
+
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.08);
+
+    vec2 p = vUv * 2.0 - 1.0;
+    float vig = smoothstep(1.55, 0.10, dot(p, p));
+    col *= mix(0.72, 1.0, vig);
+
+    float grain = hash12(gl_FragCoord.xy + float(uFrame) * 13.71) - 0.5;
+    col += grain * 0.0045 / sqrt(max(float(uFrame), 1.0));
+
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
+    function compileShader(type, source) {
+        const shader = gl.createShader(type);
+
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            const log = gl.getShaderInfoLog(shader);
+            console.error(source);
+            console.error(log);
+            gl.deleteShader(shader);
+            throw new Error(log);
+        }
+
+        return shader;
+    }
+
+    function createProgram(vertexSrc, fragmentSrc) {
+        const vs = compileShader(gl.VERTEX_SHADER, vertexSrc);
+        const fs = compileShader(gl.FRAGMENT_SHADER, fragmentSrc);
+
+        const program = gl.createProgram();
+
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            const log = gl.getProgramInfoLog(program);
+            gl.deleteProgram(program);
+            throw new Error(log);
+        }
+
+        return program;
+    }
+
+    let traceProgram;
+    let displayProgram;
+
+    try {
+        traceProgram = createProgram(vertexSource, traceSource);
+        displayProgram = createProgram(vertexSource, displaySource);
+    } catch (err) {
+        alert("Ошибка компиляции GLSL:\\n" + err.message);
+        return;
+    }
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+
+    function createTexture(w, h) {
+        const texture = gl.createTexture();
+
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA16F,
+            w,
+            h,
+            0,
+            gl.RGBA,
+            gl.HALF_FLOAT,
+            null
+        );
+
+        return texture;
+    }
+
+    function createFramebuffer(texture) {
+        const framebuffer = gl.createFramebuffer();
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0,
+            gl.TEXTURE_2D,
+            texture,
+            0
+        );
+
+        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+
+        if (status !== gl.FRAMEBUFFER_COMPLETE) {
+            gl.deleteFramebuffer(framebuffer);
+            throw new Error("Framebuffer incomplete: " + status);
+        }
+
+        return framebuffer;
+    }
+
+    let texA = null;
+    let texB = null;
+    let fbA = null;
+    let fbB = null;
+
+    let width = 1;
+    let height = 1;
+    let frame = 0;
+    let startTime = performance.now();
+    const maxTargetSize = Math.min(
+        gl.getParameter(gl.MAX_TEXTURE_SIZE),
+        gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)
+    );
+    const cameraTarget = [0.0, 0.0, 0.0];
+    let cameraDistance = Math.hypot(7.0, 7.5, 44.5);
+    let cameraYaw = Math.atan2(7.0, 44.5);
+    let cameraPitch = Math.asin(7.5 / cameraDistance);
+    let activePointerId = null;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    function updateGpuProfile() {
+        if (!timerExtension || pendingGpuQueries.length === 0) {
+            return;
+        }
+
+        const disjoint = gl.getParameter(timerExtension.GPU_DISJOINT_EXT);
+        while (pendingGpuQueries.length > 0) {
+            const query = pendingGpuQueries[0];
+            if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+                break;
+            }
+
+            pendingGpuQueries.shift();
+            if (!disjoint) {
+                const milliseconds = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
+                gpuProfileEl.textContent = "GPU: " + milliseconds.toFixed(1) + " ms";
+            }
+            gl.deleteQuery(query);
+        }
+    }
+
+    function destroyTargets() {
+        if (texA) gl.deleteTexture(texA);
+        if (texB) gl.deleteTexture(texB);
+        if (fbA) gl.deleteFramebuffer(fbA);
+        if (fbB) gl.deleteFramebuffer(fbB);
+
+        texA = null;
+        texB = null;
+        fbA = null;
+        fbB = null;
+    }
+
+    function clearFramebuffer(fb) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.viewport(0, 0, width, height);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    function createTargets(w, h) {
+        destroyTargets();
+
+        try {
+            texA = createTexture(w, h);
+            texB = createTexture(w, h);
+
+            fbA = createFramebuffer(texA);
+            fbB = createFramebuffer(texB);
+
+            clearFramebuffer(fbA);
+            clearFramebuffer(fbB);
+        } catch (error) {
+            destroyTargets();
+            throw error;
+        }
+    }
+
+    function resetAccumulation() {
+        frame = 0;
+
+        if (fbA && fbB) {
+            clearFramebuffer(fbA);
+            clearFramebuffer(fbB);
+        }
+    }
+
+    function resize() {
+        const viewWidth = Math.max(1, window.innerWidth);
+        const viewHeight = Math.max(1, window.innerHeight);
+        let scale;
+
+        if (qualityEl.value === "auto") {
+            scale = Math.min(
+                window.devicePixelRatio || 1,
+                2.0,
+                maxTargetSize / viewWidth,
+                maxTargetSize / viewHeight
+            );
+        } else {
+            const targetHeight = Number(qualityEl.value);
+            const targetWidth = targetHeight * 16 / 9;
+            scale = Math.min(
+                targetHeight / viewHeight,
+                targetWidth / viewWidth,
+                maxTargetSize / viewWidth,
+                maxTargetSize / viewHeight
+            );
+        }
+
+        const w = Math.max(1, Math.floor(viewWidth * scale));
+        const h = Math.max(1, Math.floor(viewHeight * scale));
+
+        if (w === width && h === height) {
+            return;
+        }
+
+        width = w;
+        height = h;
+
+        canvas.width = width;
+        canvas.height = height;
+
+        try {
+            createTargets(width, height);
+        } catch (error) {
+            if (qualityEl.value === "auto") {
+                throw error;
+            }
+
+            qualityEl.value = "auto";
+            width = 1;
+            height = 1;
+            alert("Не удалось выделить память для выбранного разрешения. Включено авто-качество.\n" + error.message);
+            resize();
+            return;
+        }
+
+        resetAccumulation();
+
+        resolutionEl.textContent = width + "×" + height;
+    }
+
+    function uniform1i(program, name, value) {
+        const loc = gl.getUniformLocation(program, name);
+
+        if (loc !== null) {
+            gl.uniform1i(loc, value);
+        }
+    }
+
+    function uniform1f(program, name, value) {
+        const loc = gl.getUniformLocation(program, name);
+
+        if (loc !== null) {
+            gl.uniform1f(loc, value);
+        }
+    }
+
+    function uniform2f(program, name, x, y) {
+        const loc = gl.getUniformLocation(program, name);
+
+        if (loc !== null) {
+            gl.uniform2f(loc, x, y);
+        }
+    }
+
+    function uniform3f(program, name, x, y, z) {
+        const loc = gl.getUniformLocation(program, name);
+
+        if (loc !== null) {
+            gl.uniform3f(loc, x, y, z);
+        }
+    }
+
+    function colorToLinearRgb(hex) {
+        const channels = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+        return channels.map((channel) =>
+            channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+        );
+    }
+
+    function diskInnerRadiusForControls(spin, orbitMode) {
+        const chi = Math.abs(spin);
+        const z1 = 1 + Math.cbrt(1 - chi * chi) *
+            (Math.cbrt(1 + chi) + Math.cbrt(1 - chi));
+        const z2 = Math.sqrt(3 * chi * chi + z1 * z1);
+        const branch = orbitMode === 1 ? -1 : 1;
+        const isco = 3 + z2 + branch *
+            Math.sqrt(Math.max((3 - z1) * (3 + z1 + 2 * z2), 0));
+        return 0.5 * isco;
+    }
+
+    function scientific(value) {
+        const [mantissa, exponent] = value.toExponential(2).split("e");
+        return Number(mantissa).toFixed(2) + " × 10^" + Number(exponent);
+    }
+
+    function updateDiskReadout() {
+        const massSolar = Math.pow(10, Number(diskMassEl.value));
+        const accretionRate = Math.pow(10, Number(accretionRateEl.value));
+        const temperatureScale = Number(temperatureScaleEl.value);
+        const spin = Number(spinEl.value);
+        const orbitMode = orbitDirectionEl.value === "co" ? 1 : -1;
+        const diskInner = diskInnerRadiusForControls(spin, orbitMode);
+        const xInner = diskInner / 0.5;
+        const xPeak = (49 / 36) * xInner;
+        const peakFlux = (1 - Math.sqrt(xInner / xPeak)) / Math.pow(xPeak, 3);
+        const referenceX = 49 / 6;
+        const referenceFlux = (1 - Math.sqrt(6 / referenceX)) / Math.pow(referenceX, 3);
+        const scale = (accretionRate / 1e-4) * (1e8 / massSolar);
+        const peakTemperature = 13357 * temperatureScale *
+            Math.pow(scale * peakFlux / referenceFlux, 0.25);
+
+        diskMassValueEl.textContent = scientific(massSolar) + " M☉";
+        accretionRateValueEl.textContent = scientific(accretionRate) + " Edd";
+        temperatureEstimateEl.textContent =
+            "Расчётная пиковая Tэфф: " + Math.round(peakTemperature).toLocaleString("ru-RU") + " K";
+        temperatureScaleValueEl.textContent = temperatureScale.toFixed(2).replace(".", ",") + "×";
+    }
+
+    function render() {
+        resize();
+        updateGpuProfile();
+
+        const readTex = frame % 2 === 0 ? texA : texB;
+        const writeFb = frame % 2 === 0 ? fbB : fbA;
+        const displayTex = frame % 2 === 0 ? texB : texA;
+
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
+
+        gl.bindVertexArray(vao);
+
+        gl.useProgram(traceProgram);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, writeFb);
+        gl.viewport(0, 0, width, height);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, readTex);
+
+        uniform1i(traceProgram, "uPrevious", 0);
+        uniform2f(traceProgram, "uResolution", width, height);
+        uniform1i(traceProgram, "uFrame", frame);
+        uniform1f(traceProgram, "uTime", (performance.now() - startTime) * 0.001);
+        uniform1f(traceProgram, "uSpin", Number(spinEl.value));
+        uniform1f(traceProgram, "uOrbitMode", orbitDirectionEl.value === "co" ? 1.0 : -1.0);
+        uniform1f(traceProgram, "uDiskMassSolar", Math.pow(10, Number(diskMassEl.value)));
+        uniform1f(traceProgram, "uAccretionRate", Math.pow(10, Number(accretionRateEl.value)));
+        uniform1f(traceProgram, "uTemperatureScale", Number(temperatureScaleEl.value));
+        uniform1i(traceProgram, "uM87Palette", useM87Palette ? 1 : 0);
+        uniform1i(traceProgram, "uDebugMode", rayDiagnosticsEl.checked ? 1 : 0);
+        const tint = colorToLinearRgb(diskTintEl.value);
+        uniform3f(traceProgram, "uDiskTint", tint[0], tint[1], tint[2]);
+
+        const horizontalDistance = cameraDistance * Math.cos(cameraPitch);
+        const cameraX = cameraTarget[0] + Math.sin(cameraYaw) * horizontalDistance;
+        const cameraY = cameraTarget[1] + Math.sin(cameraPitch) * cameraDistance;
+        const cameraZ = cameraTarget[2] + Math.cos(cameraYaw) * horizontalDistance;
+
+        uniform3f(traceProgram, "uCameraPos", cameraX, cameraY, cameraZ);
+        uniform3f(traceProgram, "uCameraTarget", ...cameraTarget);
+        uniform1f(traceProgram, "uCameraRoll", -0.0872665);
+        uniform1f(traceProgram, "uFov", 40.0);
+        uniform1i(traceProgram, "uMaxSteps", Number(rayStepsEl.value));
+
+        let gpuQuery = null;
+        if (timerExtension && pendingGpuQueries.length < 4) {
+            gpuQuery = gl.createQuery();
+            gl.beginQuery(timerExtension.TIME_ELAPSED_EXT, gpuQuery);
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.useProgram(displayProgram);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, width, height);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, displayTex);
+
+        uniform1i(displayProgram, "uTexture", 0);
+        uniform2f(displayProgram, "uResolution", width, height);
+        uniform1i(displayProgram, "uFrame", frame + 1);
+        uniform1i(displayProgram, "uDebugMode", rayDiagnosticsEl.checked ? 1 : 0);
+
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (gpuQuery) {
+            gl.endQuery(timerExtension.TIME_ELAPSED_EXT);
+            pendingGpuQueries.push(gpuQuery);
+        }
+
+        frame++;
+        samplesEl.textContent = String(frame);
+
+        requestAnimationFrame(render);
+    }
+
+    canvas.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) {
+            return;
+        }
+
+        activePointerId = event.pointerId;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
+        canvas.classList.add("dragging");
+        canvas.setPointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+        if (event.pointerId !== activePointerId) {
+            return;
+        }
+
+        const deltaX = event.clientX - lastPointerX;
+        const deltaY = event.clientY - lastPointerY;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
+
+        if (deltaX === 0 && deltaY === 0) {
+            return;
+        }
+
+        cameraYaw -= deltaX * 0.005;
+        cameraPitch = Math.max(
+            -Math.PI / 2 + 0.03,
+            Math.min(Math.PI / 2 - 0.03, cameraPitch - deltaY * 0.005)
+        );
+        resetAccumulation();
+    });
+
+    function stopCameraDrag(event) {
+        if (event.pointerId !== activePointerId) {
+            return;
+        }
+
+        activePointerId = null;
+        canvas.classList.remove("dragging");
+    }
+
+    canvas.addEventListener("pointerup", stopCameraDrag);
+    canvas.addEventListener("pointercancel", stopCameraDrag);
+    canvas.addEventListener("lostpointercapture", stopCameraDrag);
+
+    canvas.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        cameraDistance = Math.max(5.0, Math.min(160.0, cameraDistance * Math.exp(event.deltaY * 0.001)));
+        resetAccumulation();
+    }, { passive: false });
+
+    const settingsPanel = document.getElementById("settingsPanel");
+    document.getElementById("settingsToggle").addEventListener("click", (event) => {
+        const button = event.currentTarget;
+        const isOpen = button.getAttribute("aria-expanded") === "true";
+        button.setAttribute("aria-expanded", String(!isOpen));
+        settingsPanel.hidden = isOpen;
+    });
+
+    qualityEl.addEventListener("change", () => {
+        resize();
+        resetAccumulation();
+    });
+
+    document.getElementById("reset").addEventListener("click", resetAccumulation);
+
+    spinEl.addEventListener("input", () => {
+        spinValueEl.textContent = Number(spinEl.value).toFixed(2);
+        updateDiskReadout();
+        resetAccumulation();
+    });
+
+    orbitDirectionEl.addEventListener("change", () => {
+        updateDiskReadout();
+        resetAccumulation();
+    });
+
+    diskMassEl.addEventListener("input", () => {
+        updateDiskReadout();
+        resetAccumulation();
+    });
+
+    accretionRateEl.addEventListener("input", () => {
+        updateDiskReadout();
+        resetAccumulation();
+    });
+
+    temperatureScaleEl.addEventListener("input", () => {
+        updateDiskReadout();
+        resetAccumulation();
+    });
+
+    rayStepsEl.addEventListener("change", resetAccumulation);
+    rayDiagnosticsEl.addEventListener("change", resetAccumulation);
+    diskTintEl.addEventListener("input", resetAccumulation);
+
+    m87PaletteButton.addEventListener("click", () => {
+        useM87Palette = !useM87Palette;
+        m87PaletteButton.classList.toggle("active", useM87Palette);
+        m87PaletteButton.setAttribute("aria-pressed", String(useM87Palette));
+        resetAccumulation();
+    });
+
+    document.getElementById("save").addEventListener("click", () => {
+        const a = document.createElement("a");
+        a.download = "kerr-black-hole.png";
+        a.href = canvas.toDataURL("image/png");
+        a.click();
+    });
+
+    const recordVideoButton = document.getElementById("recordVideo");
+    let mediaRecorder = null;
+    let recordingStream = null;
+    let recordedChunks = [];
+
+    recordVideoButton.addEventListener("click", () => {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+            recordVideoButton.disabled = true;
+            recordVideoButton.textContent = "Сохранение видео…";
+            mediaRecorder.stop();
+            return;
+        }
+
+        if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+            alert("Запись видео не поддерживается этим браузером.");
+            return;
+        }
+
+        recordingStream = canvas.captureStream(30);
+        const supportedMimeType = [
+            "video/webm;codecs=vp9",
+            "video/webm;codecs=vp8",
+            "video/webm",
+            "video/mp4"
+        ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+        const pixelRatio = (canvas.width * canvas.height) / (1920 * 1080);
+        const videoBitsPerSecond = Math.round(
+            Math.min(80_000_000, Math.max(16_000_000, pixelRatio * 24_000_000))
+        );
+
+        try {
+            mediaRecorder = supportedMimeType
+                ? new MediaRecorder(recordingStream, {
+                    mimeType: supportedMimeType,
+                    videoBitsPerSecond
+                })
+                : new MediaRecorder(recordingStream, { videoBitsPerSecond });
+        } catch (error) {
+            recordingStream.getTracks().forEach((track) => track.stop());
+            recordingStream = null;
+            mediaRecorder = null;
+            alert("Не удалось начать запись видео: " + error.message);
+            return;
+        }
+
+        const recorder = mediaRecorder;
+        recordedChunks = [];
+        recorder.addEventListener("dataavailable", (event) => {
+            if (event.data.size > 0) {
+                recordedChunks.push(event.data);
+            }
+        });
+        recorder.addEventListener("error", (event) => {
+            if (mediaRecorder !== recorder) {
+                return;
+            }
+            if (recordingStream) {
+                recordingStream.getTracks().forEach((track) => track.stop());
+            }
+            recordingStream = null;
+            mediaRecorder = null;
+            recordedChunks = [];
+            recordVideoButton.disabled = false;
+            recordVideoButton.textContent = "Записать видео";
+            recordVideoButton.setAttribute("aria-pressed", "false");
+            alert("Ошибка записи видео: " + (event.error?.message || "неизвестная ошибка"));
+        });
+        recorder.addEventListener("stop", () => {
+            if (mediaRecorder !== recorder) {
+                return;
+            }
+
+            const mimeType = recorder.mimeType || "video/webm";
+            const extension = mimeType.includes("mp4") ? "mp4" : "webm";
+            const chunks = recordedChunks;
+            recordedChunks = [];
+
+            if (recordingStream) {
+                recordingStream.getTracks().forEach((track) => track.stop());
+            }
+            recordingStream = null;
+            mediaRecorder = null;
+            recordVideoButton.disabled = false;
+            recordVideoButton.textContent = "Записать видео";
+            recordVideoButton.setAttribute("aria-pressed", "false");
+
+            if (chunks.length === 0) {
+                alert("Запись не содержит данных и не была сохранена.");
+                return;
+            }
+
+            const video = new Blob(chunks, { type: mimeType });
+            const url = URL.createObjectURL(video);
+            const link = document.createElement("a");
+            link.download = "kerr-black-hole." + extension;
+            link.href = url;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+
+        try {
+            recorder.start(1000);
+        } catch (error) {
+            recordingStream.getTracks().forEach((track) => track.stop());
+            recordingStream = null;
+            mediaRecorder = null;
+            recordedChunks = [];
+            alert("Не удалось начать запись видео: " + error.message);
+            return;
+        }
+
+        recordVideoButton.textContent = "Остановить и сохранить";
+        recordVideoButton.setAttribute("aria-pressed", "true");
+    });
+
+    window.addEventListener("resize", () => {
+        resize();
+        resetAccumulation();
+    });
+
+    updateDiskReadout();
+    resize();
+    render();
+})();
+</script>
+</body>
+</html>
